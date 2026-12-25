@@ -62,7 +62,7 @@ packages:
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
   '@noah/ui@https://github.com/thanakorn-official/NOAH/releases/download/ui-v0.5.2/noah-ui-0.5.2.tgz':
-    resolution: {integrity: sha512-CHkuGmTLkv0srtAo8UF8Ok1d9onlD9PDgM3GPOBcaAr3HNeSOrP7AG40yfcgrwAZ76GnHiPSJqvW8j1WWEIlmA==, tarball: https://github.com/thanakorn-official/NOAH/releases/download/ui-v0.5.2/noah-ui-0.5.2.tgz}
+    resolution: {integrity: sha512-L+M9Wtzt87xYZvo8aXYiCDl7/3c+lbt9Tm3bqSrOrsC8WIS+otwnaVBR9SIanTqf9SQl8u86SUGt12cuG2cbAA==, tarball: https://github.com/thanakorn-official/NOAH/releases/download/ui-v0.5.2/noah-ui-0.5.2.tgz}
     version: 0.5.2
     peerDependencies:
       '@types/react': ^19.3.0
