@@ -1,5 +1,5 @@
 /** One window: the PCs as they stand beside each other, and the key that keeps them together. */
-import { Actions, Button, Choice, Credit, Field, Hint, IconButton, Keys, Moai, Panel, Problem as Wrong, Switch } from "@noah/ui";
+import { About, Actions, Button, Choice, Field, Hint, IconButton, Keys, Mark, Panel, Problem as Wrong, Switch } from "@noah/ui";
 import { Settings2, X } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, onChanged, onSelfUpdate, type Overview, type Problem, type SelfUpdate, type Settings } from "./api";
@@ -7,6 +7,9 @@ import { translator, type T } from "./i18n";
 import { KeyBox, NewKey } from "./KeyBox";
 import { Picture } from "./Picture";
 import { nameOf } from "./words";
+import licence from "../LICENSE?raw";
+
+const parts = () => import("../THIRD_PARTY_NOTICES.txt?raw").then((file) => file.default);
 
 type Keep = (work: Promise<void>) => void;
 
@@ -51,7 +54,7 @@ function Options({ overview, self, t, keep }: { overview: Overview; self: SelfUp
         <Hint role="status">{t("version", { version: overview.version })} {selfText(self, t)}</Hint>
         <Button disabled={self.step === "checking" || self.step === "downloading"} onClick={() => void api.checkUpdate()}>{t("check")}</Button>
       </div>
-      <Credit />
+      <About of="multidesk" name="Multi-Desk" version={overview.version} language={settings.language} licence={licence} parts={parts} />
     </Panel>
   );
 }
@@ -108,7 +111,7 @@ export function App() {
   return (
     <>
       <div className="top">
-        <Moai of="multidesk" size={40} />
+        <Mark of="multidesk" size={40} />
         <h1>Multi-Desk</h1>
         {(self.step === "available" || self.step === "ready") && <Actions><Button kind="primary" onClick={() => void api.installUpdate()}>{t("update", { version: self.version })}</Button></Actions>}
         <IconButton icon={Settings2} name={t("settings")} aria-pressed={options} onClick={() => setOptions(!options)} />
