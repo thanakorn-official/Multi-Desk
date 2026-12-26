@@ -6,6 +6,7 @@ mod settings;
 mod tray;
 
 use noah_kit::selfupdate::{self, After, SelfUpdate, State};
+use noah_kit::together;
 use noah_kit::{HIDDEN_ARG, autostart, card, files};
 use pcs::{Answer, Desk, Order, Problem, Shown};
 use serde::Serialize;
@@ -164,7 +165,9 @@ fn show_in_tray(app: &AppHandle) {
     let shown = app.state::<Desk>().shown();
     let language = lock(&app.state::<App>().settings).language;
     let _ = tray.set_icon(Some(tray::picture(&shown)));
-    let _ = tray.set_tooltip(Some(tray::text(&shown, language)));
+    let text = tray::text(&shown, language);
+    together::say(&text);
+    let _ = tray.set_tooltip(Some(text));
 }
 
 fn show_window(app: &AppHandle) {
@@ -234,9 +237,13 @@ fn tray(app: &AppHandle, language: Language) -> tauri::Result<()> {
 
 fn main() {
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            show_window(app)
-        }))
+        .plugin(tauri_plugin_single_instance::init(
+            |app, args, _| match together::order(&args) {
+                together::Order::Window => show_window(app),
+                together::Order::Card(icon) => card::toggle(app, icon),
+                together::Order::Quit => quit(app),
+            },
+        ))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(SelfUpdate::default())
         .invoke_handler(tauri::generate_handler![
@@ -277,6 +284,7 @@ fn main() {
             });
             app.manage(desk);
             tray(app, language)?;
+            together::follow(app, TRAY, "multidesk");
             let handle = app.clone();
             std::thread::spawn(move || {
                 handle.state::<Desk>().work(&orders, || {
