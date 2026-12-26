@@ -40,11 +40,11 @@ function Addresses({ addresses, t, keep }: { addresses: string[]; t: T; keep: Ke
   );
 }
 
-function Options({ overview, self, t, keep }: { overview: Overview; self: SelfUpdate; t: T; keep: Keep }) {
+function Options({ overview, self, t, keep, close }: { overview: Overview; self: SelfUpdate; t: T; keep: Keep; close: () => void }) {
   const { settings } = overview;
   const change = (part: Partial<Settings>) => keep(api.saveSettings({ ...settings, ...part }));
   return (
-    <Panel>
+    <Panel title={t("settings")} close={{ name: t("closeSettings"), run: close }}>
       <Switch label={t("startWithWindows")} on={overview.startWithWindows} onChange={(on) => keep(api.setStartWithWindows(on))} />
       <Switch label={t("keepRunning")} on={settings.keepRunning} onChange={(keepRunning) => change({ keepRunning })} />
       <Switch label={t("sharesText")} on={overview.sharesText} onChange={(on) => keep(api.setSharesText(on))} />
@@ -54,7 +54,7 @@ function Options({ overview, self, t, keep }: { overview: Overview; self: SelfUp
         <Hint role="status">{t("version", { version: overview.version })} {selfText(self, t)}</Hint>
         <Button disabled={self.step === "checking" || self.step === "downloading"} onClick={() => void api.checkUpdate()}>{t("check")}</Button>
       </div>
-      <About of="multidesk" name="Multi-Desk" version={overview.version} language={settings.language} licence={licence} parts={parts} />
+      <About of="multidesk" name="Multi-Desk" language={settings.language} licence={licence} parts={parts} />
     </Panel>
   );
 }
@@ -118,11 +118,12 @@ export function App() {
       </div>
       <main>
         {problem && <Wrong close={{ name: t("dismiss"), run: () => setProblem(null) }}>{t(problem)}</Wrong>}
-        {options && <Options overview={overview} self={self} t={t} keep={keep} />}
+        {options ? <Options overview={overview} self={self} t={t} keep={keep} close={() => setOptions(false)} /> : <>
         {overview.hasKey && <Switch label={t("share")} on={overview.on} onChange={(on) => keep(api.setOn(on))} />}
         {overview.problem && <div className="stuck"><Wrong>{t(overview.problem)}</Wrong>{overview.hasKey && <Button onClick={() => void api.retry()}>{t("retry")}</Button>}</div>}
         {!overview.hasKey && <><Hint>{t("what")}</Hint><NewKey t={t} keep={keep} first /></>}
         {overview.on && overview.hasKey && <Shared overview={overview} t={t} keep={keep} />}
+        </>}
       </main>
     </>
   );

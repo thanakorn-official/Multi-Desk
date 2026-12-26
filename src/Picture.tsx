@@ -55,7 +55,7 @@ export function Picture({ pcs, t, onMove, onForget }: { pcs: Pc[]; t: T; onMove:
         return (
           <div key={pc.id} className="pc" style={{ ...at(pc), ...(by && { transform: `translate(${by.x}px, ${by.y}px)` }) }} data-held={by ? "" : undefined} data-linked={pc.linked ? "" : undefined} data-mouse={hasMouse(pc, pcs) ? "" : undefined}>
             <button type="button" aria-label={t("moves", { name, state: says })} onPointerDown={(event) => down(event, pc)} onPointerMove={move} onPointerUp={() => up(pc)} onPointerCancel={() => setDrag(null)} onKeyDown={(event) => key(event, pc)}>
-              <strong>{name}</strong>
+              <strong title={name}>{name}</strong>
               <span>{says}</span>
             </button>
             {!pc.linked && <button type="button" className="forget" aria-label={t("forget", { name })} title={t("forget", { name })} onClick={() => onForget(pc)}><X size={16} aria-hidden="true" /></button>}

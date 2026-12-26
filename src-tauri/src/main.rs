@@ -185,6 +185,7 @@ fn show_window(app: &AppHandle) {
                 .title("Multi-Desk")
                 .inner_size(760.0, 680.0)
                 .min_inner_size(440.0, 440.0)
+                .zoom_hotkeys_enabled(true)
                 .center()
                 .build()
         });
