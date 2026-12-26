@@ -7,7 +7,7 @@ mod tray;
 
 use noah_kit::selfupdate::{self, After, SelfUpdate, State};
 use noah_kit::together;
-use noah_kit::{HIDDEN_ARG, autostart, card, files};
+use noah_kit::{HIDDEN_ARG, autostart, card, files, window};
 use pcs::{Answer, Desk, Order, Problem, Shown};
 use serde::Serialize;
 use settings::{Language, Pcs, Settings};
@@ -180,12 +180,14 @@ fn show_window(app: &AppHandle) {
             let _ = window.set_focus();
             return;
         }
-        let _ = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
-            .title("Multi-Desk")
-            .inner_size(760.0, 680.0)
-            .min_inner_size(440.0, 440.0)
-            .center()
-            .build();
+        let _ = window::open(|| {
+            WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
+                .title("Multi-Desk")
+                .inner_size(760.0, 680.0)
+                .min_inner_size(440.0, 440.0)
+                .center()
+                .build()
+        });
     });
 }
 
