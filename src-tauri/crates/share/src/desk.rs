@@ -8,12 +8,17 @@ use std::io;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
-    COLORREF, HANDLE, HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+    COLORREF, E_ACCESSDENIED, HANDLE, HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT,
+    WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
+use windows::Win32::Security::{
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL,
+    TOKEN_QUERY, TokenIntegrityLevel,
+};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
     IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
@@ -27,10 +32,11 @@ use windows::Win32::System::StationsAndDesktops::{
     OpenInputDesktop, UOI_NAME,
 };
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentThread, GetCurrentThreadId,
+    GetCurrentProcess, GetCurrentThread, GetCurrentThreadId, OpenProcess, OpenProcessToken,
     PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
     PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
-    ProcessPowerThrottling, SetProcessInformation, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+    PROCESS_QUERY_LIMITED_INFORMATION, ProcessPowerThrottling, SetProcessInformation,
+    SetThreadPriority, THREAD_PRIORITY_HIGHEST,
 };
 use windows::Win32::UI::Accessibility::MOUSEKEYS;
 use windows::Win32::UI::HiDpi::{
@@ -46,18 +52,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetClipCursor, GetCursorPos, GetMessageW, GetSystemMetrics, HC_ACTION, HWND_TOPMOST,
-    KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_UP, LWA_ALPHA, MSG, MSLLHOOKSTRUCT, PostThreadMessageW,
-    RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SM_MOUSEPRESENT, SM_SWAPBUTTON, SPI_GETMOUSEKEYS,
-    SPI_SETMOUSEKEYS, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetCursor,
-    SetLayeredWindowAttributes, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow,
-    SystemParametersInfoW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_DISPLAYCHANGE,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WM_XBUTTONDOWN,
-    WM_XBUTTONUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    GetClipCursor, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics,
+    GetWindowThreadProcessId, HC_ACTION, HWND_TOPMOST, IsWindowVisible, KBDLLHOOKSTRUCT,
+    LLKHF_EXTENDED, LLKHF_UP, LWA_ALPHA, MSG, MSLLHOOKSTRUCT, PostThreadMessageW, RegisterClassW,
+    SM_CXSCREEN, SM_CYSCREEN, SM_MOUSEPRESENT, SM_SWAPBUTTON, SPI_GETMOUSEKEYS, SPI_SETMOUSEKEYS,
+    SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetCursor, SetLayeredWindowAttributes, SetTimer,
+    SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW, UnhookWindowsHookEx,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_DISPLAYCHANGE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
-use windows::core::{BOOL, PCWSTR, w};
+use windows::core::{BOOL, Owned, PCWSTR, w};
 
 use crate::node::{Clipboard, Desk, Handle, Node, Setup};
 use crate::screens::{Point, Screen, Screens};
@@ -72,6 +78,8 @@ const CHECK_EVERY: u32 = 1000;
 const MOUSE_KEYS_ON: u32 = 0x3;
 /// The hidden pointer rests on a window of this size.
 const SHIELD: i32 = 64;
+/// How long the pointer may stay where it is although it was moved, before that means something.
+const FOLLOWS_WITHIN: Duration = Duration::from_millis(150);
 
 type Shared = Arc<RwLock<Screens>>;
 
@@ -91,6 +99,7 @@ impl Share {
             shield: hooks.shield,
             screens: hooks.screens.clone(),
             mouse_keys: None,
+            track: Track::default(),
         };
         let clipboard = WinClipboard(hooks.shield);
         let node = Node::start(setup, desk, clipboard, on_change)?;
@@ -150,6 +159,53 @@ fn pointer() -> Option<Point> {
     let mut point = POINT::default();
     unsafe { GetCursorPos(&mut point) }.ok()?;
     Some((point.x, point.y))
+}
+
+/// Whether the program in front has more rights than this one, because it was opened as administrator. Windows
+/// then drops what comes from here, the movements of the mouse as well, and says that all went well.
+pub fn is_front_out_of_reach() -> bool {
+    static MINE: OnceLock<u32> = OnceLock::new();
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut process)) };
+    if process == 0 {
+        return false;
+    }
+    let look = |process| unsafe {
+        // SAFETY: the handle is new, and nobody else closes it.
+        let process = Owned::new(OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION,
+            false,
+            process,
+        )?);
+        level(*process)
+    };
+    match look(process) {
+        Ok(theirs) => {
+            let mine = MINE.get_or_init(|| level(unsafe { GetCurrentProcess() }).unwrap_or(0));
+            *mine != 0 && theirs > *mine
+        }
+        // Only those above are kept from being looked at. Others may just have ended.
+        Err(e) => e.code() == E_ACCESSDENIED,
+    }
+}
+
+/// How far Windows trusts a program. Those further down cannot send it anything.
+fn level(process: HANDLE) -> windows::core::Result<u32> {
+    // The label is followed by the name that it points to.
+    let mut room = [0_u64; 16];
+    let mut size = size_of_val(&room) as u32;
+    let to = Some(room.as_mut_ptr().cast());
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(process, TOKEN_QUERY, &mut token)?;
+        // SAFETY: as above.
+        let token = Owned::new(token);
+        GetTokenInformation(*token, TokenIntegrityLevel, to, size, &mut size)?;
+        // SAFETY: Windows has filled it with one of these.
+        let name = (*room.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+        let last = u32::from(*GetSidSubAuthorityCount(name)).saturating_sub(1);
+        Ok(*GetSidSubAuthority(name, last))
+    }
 }
 
 // ---- What the user does ----
@@ -299,12 +355,31 @@ extern "system" fn on_window(window: HWND, message: u32, w: WPARAM, l: LPARAM) -
             look_at_screens();
             if !is_at_desktop() {
                 with_context(|context| context.handle.get().map(|handle| handle.with(Steer::lost)));
+            } else if is_taken(window) {
+                with_context(|context| {
+                    (context.handle.get()).map(|handle| handle.with(Steer::taken_here))
+                });
             }
             return LRESULT(0);
         }
         _ => {}
     }
     unsafe { DefWindowProcW(window, message, w, l) }
+}
+
+/// Whether the pointer has left the window that hides it, without the hooks having seen that: a program in
+/// front that was opened as administrator has it.
+fn is_taken(shield: HWND) -> bool {
+    let is_away = with_context(|context| {
+        let handle = context.handle.get()?;
+        Some(handle.with(|steer| steer.there().is_some()))
+    });
+    if is_away.flatten() != Some(true) || !unsafe { IsWindowVisible(shield) }.as_bool() {
+        return false;
+    }
+    let (at, (x, y)) = (pointer(), centre());
+    let is_out = |(left, top): Point| left.abs_diff(x).max(top.abs_diff(y)) > SHIELD as u32 / 2;
+    at.is_some_and(is_out) && is_front_out_of_reach()
 }
 
 /// Not at the lock screen, nor asked by Windows whether a program may change the PC.
@@ -446,6 +521,35 @@ struct WinDesk {
     screens: Shared,
     /// How they were before a guest came to this PC, which has no mouse.
     mouse_keys: Option<MOUSEKEYS>,
+    track: Track,
+}
+
+/// Whether the pointer goes where it is put.
+#[derive(Default)]
+struct Track {
+    /// Where it was before the last movement, and where that led.
+    last: Option<(Point, Point)>,
+    /// Since when it does not follow.
+    stays: Option<Instant>,
+}
+
+impl Track {
+    /// It is at `from` and goes to `to`.
+    fn goes(&mut self, from: Point, to: Point, now: Instant) {
+        if let Some((before, there)) = self.last.filter(|(before, there)| before != there) {
+            self.stays = if from == before && from != there {
+                self.stays.or(Some(now))
+            } else {
+                None
+            };
+        }
+        self.last = Some((from, to));
+    }
+
+    fn is_stuck(&self, now: Instant) -> bool {
+        self.stays
+            .is_some_and(|since| now.duration_since(since) >= FOLLOWS_WITHIN)
+    }
 }
 
 fn mouse(flags: MOUSE_EVENT_FLAGS, (dx, dy): Point, data: i32) -> INPUT {
@@ -534,6 +638,11 @@ impl Desk for WinDesk {
                 self.mouse_keys = Some(old);
             }
         }
+        self.track = Track::default();
+        let before = pointer();
+        if let (Some(before), Some(to)) = (before, read(&self.screens).enter(edge)) {
+            self.track.goes(before, to, Instant::now());
+        }
         self.enter(edge);
     }
 
@@ -547,8 +656,18 @@ impl Desk for WinDesk {
         let from = pointer()?;
         let to = (from.0.saturating_add(dx), from.1.saturating_add(dy));
         let (at, edge) = read(&self.screens).go(from, to);
+        self.track.goes(from, at, Instant::now());
         self.put(at);
         edge.filter(|_| !is_confined(&self.screens))
+    }
+
+    /// Games put the pointer back as well, but have no more rights than this program.
+    fn keeps_pointer(&mut self) -> bool {
+        self.track.is_stuck(Instant::now()) && is_front_out_of_reach()
+    }
+
+    fn keeps_keys(&mut self) -> bool {
+        is_front_out_of_reach()
     }
 
     fn button(&mut self, button: u8, down: bool) {
@@ -764,6 +883,34 @@ mod tests {
     }
 
     #[test]
+    fn a_pointer_that_does_not_follow_is_noticed() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut track = Track::default();
+        // It comes in, and stays where it was.
+        track.goes((900, 500), (2, 500), at(0));
+        track.goes((900, 500), (905, 500), at(8));
+        assert!(!track.is_stuck(at(100)));
+        track.goes((900, 500), (904, 500), at(200));
+        assert!(track.is_stuck(at(200)));
+        // The program in front was closed.
+        track.goes((904, 500), (910, 500), at(210));
+        assert!(!track.is_stuck(at(900)));
+        // Against the edge it stays because there is nothing behind it.
+        for ms in [1000, 1100, 1200, 1300] {
+            track.goes((1919, 500), (1919, 500), at(ms));
+        }
+        assert!(!track.is_stuck(at(1300)));
+    }
+
+    #[test]
+    fn windows_says_how_far_it_trusts_a_program() {
+        const MEDIUM: u32 = 0x2000;
+        let mine = level(unsafe { GetCurrentProcess() }).unwrap();
+        assert!(mine >= MEDIUM, "{mine:#x}");
+    }
+
+    #[test]
     fn the_screens_of_this_pc_are_found() {
         let screens = all_screens();
         for screen in &screens.0 {
@@ -874,6 +1021,7 @@ mod tests {
             shield: Window(HWND::default()),
             screens: Arc::new(RwLock::new(all_screens())),
             mouse_keys: None,
+            track: Track::default(),
         };
         desk.put(to);
     }

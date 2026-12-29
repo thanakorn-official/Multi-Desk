@@ -102,6 +102,9 @@ pub enum Message {
         text: String,
         last: bool,
     },
+    /// From the receiver: a program in front there was opened as administrator, so Windows keeps its pointer where
+    /// it is. The mouse and keyboard go back.
+    Kept,
 }
 
 /// What fits in one message, and the most names and places that are taken in.
@@ -173,6 +176,8 @@ impl Message {
                 out.extend([10, u8::from(*last)]);
                 out.extend(cut(text, PIECE).as_bytes());
             }
+            // Those between are Cast's.
+            Message::Kept => out.push(20),
         }
         out
     }
@@ -229,6 +234,7 @@ impl Message {
                     last,
                 }
             }
+            20 => Message::Kept,
             _ => return None,
         };
         rest.0.is_empty().then_some(message)
@@ -336,6 +342,7 @@ mod tests {
                 text: "ข้อความ".into(),
                 last: true,
             },
+            Message::Kept,
         ] {
             assert_eq!(Message::decode(&message.encode()), Some(message));
         }

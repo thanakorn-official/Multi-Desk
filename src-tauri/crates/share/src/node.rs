@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use crate::key;
 use crate::layout::Layout;
 use crate::mesh::{Event, Linked, Mesh, Options};
-use crate::steer::{Act, LONGEST_TEXT, Steer};
+use crate::steer::{Act, Kept, LONGEST_TEXT, Steer};
 use crate::wire::{Edge, Id, Key, Message, PIECE, cut};
 
 /// The pointer and the keys of this PC.
@@ -20,6 +20,10 @@ pub trait Desk: Send + 'static {
     fn farewell(&mut self);
     /// The edge that the pointer was pushed against, if it was.
     fn step(&mut self, dx: i32, dy: i32) -> Option<Edge>;
+    /// Whether Windows left the pointer where it was, because of the program in front.
+    fn keeps_pointer(&mut self) -> bool;
+    /// Whether that program gets nothing that is pressed.
+    fn keeps_keys(&mut self) -> bool;
     fn button(&mut self, button: u8, down: bool);
     fn wheel(&mut self, sideways: bool, delta: i16);
     fn press(&mut self, key: Key, down: bool);
@@ -88,6 +92,7 @@ pub struct View {
     pub there: Option<Id>,
     /// Whose mouse and keyboard are on this one.
     pub guest: Option<Id>,
+    pub kept: Option<Kept>,
 }
 
 impl Node {
@@ -145,6 +150,7 @@ impl Node {
             linked,
             there: steer.there(),
             guest: steer.guest(),
+            kept: steer.kept(),
         })
     }
 }
@@ -183,15 +189,30 @@ fn work(
             Act::Step(dx, dy) => {
                 if let Some(edge) = desk.step(dx.into(), dy.into()) {
                     handle.with(|steer| steer.pushed_by_guest(edge));
+                } else if desk.keeps_pointer() {
+                    handle.with(Steer::kept_from_guest);
                 }
             }
-            Act::Button(button, down) => desk.button(button, down),
+            Act::Button(button, down) => {
+                desk.button(button, down);
+                hears(&mut desk, handle, down);
+            }
             Act::Wheel(sideways, delta) => desk.wheel(sideways, delta),
-            Act::Press(key, down) => desk.press(key, down),
+            Act::Press(key, down) => {
+                desk.press(key, down);
+                hears(&mut desk, handle, down);
+            }
             Act::ShareText(to) => _ = texts.send(Text::Share(to)),
             Act::TakeText(from, text) => _ = texts.send(Text::Take(from, text)),
             Act::Changed => on_change(),
         }
+    }
+}
+
+/// Without this, somebody would type and nothing would tell them why nothing comes.
+fn hears(desk: &mut impl Desk, handle: &Handle, down: bool) {
+    if down && desk.keeps_keys() {
+        handle.with(Steer::unheard);
     }
 }
 
@@ -282,6 +303,13 @@ pub(crate) mod tests {
             self.at = at;
             self.tell(Did::At(at));
             edge
+        }
+        /// As if a program opened as administrator were in front once the pointer is that far down.
+        fn keeps_pointer(&mut self) -> bool {
+            self.at.1 > 400
+        }
+        fn keeps_keys(&mut self) -> bool {
+            self.keeps_pointer()
         }
         fn button(&mut self, button: u8, down: bool) {
             self.tell(Did::Button(button, down));
@@ -410,6 +438,15 @@ pub(crate) mod tests {
         assert_eq!(next(&seen_by_b), Did::Farewell);
         // B copied nothing since, so nothing comes back.
         assert!(seen_by_a.recv_timeout(Duration::from_millis(300)).is_err());
+
+        // A program there that Windows protects is in front.
+        a.handle().with(|steer| steer.moved(3, 0, Some(half)));
+        a.handle().with(|steer| steer.moved(0, 200, None));
+        assert_eq!(next(&seen_by_a), Did::Hide);
+        assert_eq!(next(&seen_by_a), Did::Show(Some(returns)));
+        let seen = [(); 3].map(|()| next(&seen_by_b));
+        assert_eq!(seen[2], Did::Farewell);
+        assert_eq!((a.view().there, b.view().guest), (None, None));
 
         // The other PC is switched off while the pointer is on it.
         a.handle().with(|steer| steer.moved(3, 0, Some(half)));

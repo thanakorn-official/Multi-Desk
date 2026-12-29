@@ -16,6 +16,8 @@ export interface Pc {
   /** Its mouse and keyboard act on this PC. */
   guest: boolean;
 }
+/** Windows kept the mouse and keyboard from the program in front: on that PC if `there`, or those of that PC here. */
+export interface Kept { there: boolean; name: string }
 export interface Settings { keepRunning: boolean; autoUpdate: boolean; language: Language }
 export type Problem = "disk" | "wrongKey" | "lostKey" | "noKey" | "wrongAddress" | "port" | "start";
 export interface Overview {
@@ -24,11 +26,13 @@ export interface Overview {
   starting: boolean;
   problem: Problem | null;
   pcs: Pc[];
+  kept: Kept | null;
   addresses: string[];
   sharesText: boolean;
   settings: Settings;
   startWithWindows: boolean;
   version: string;
+  hasCast: boolean;
 }
 export type SelfUpdate =
   | { step: "idle" | "checking" | "upToDate" }
@@ -40,6 +44,8 @@ export const api = {
   overview: () => invoke<Overview>("overview"),
   setOn: (on: boolean) => invoke<void>("set_on", { on }),
   retry: () => invoke<void>("retry"),
+  readKept: () => invoke<void>("read_kept"),
+  goToCast: () => invoke<void>("go_to_cast"),
   makeKey: () => invoke<void>("make_key"),
   useKey: (typed: string) => invoke<void>("use_key", { typed }),
   readKey: () => invoke<string>("read_key"),

@@ -29,8 +29,8 @@ test("the picture has room for one more on each side, and nothing leaves it", ()
 
 test("the card says the one thing that matters now", () => {
   const overview = (part: Partial<Overview>): Overview => ({
-    on: true, hasKey: true, starting: false, problem: null, pcs: [me], addresses: [], sharesText: true,
-    settings: { keepRunning: true, autoUpdate: true, language: "en" }, startWithWindows: false, version: "1", ...part,
+    on: true, hasKey: true, starting: false, problem: null, pcs: [me], kept: null, addresses: [], sharesText: true,
+    settings: { keepRunning: true, autoUpdate: true, language: "en" }, startWithWindows: false, version: "1", hasCast: false, ...part,
   });
   const title = (part: Partial<Overview>) => summary(overview(part), t).title;
   expect(title({ on: false })).toBe("Switched off");
