@@ -118,7 +118,9 @@ export function App() {
       </div>
       <main>
         {problem && <Wrong close={{ name: t("dismiss"), run: () => setProblem(null) }}>{t(problem)}</Wrong>}
+        {overview.kept && <Wrong close={{ name: t("dismiss"), run: () => keep(api.readKept()) }}>{t(overview.kept.there ? "keptThere" : "keptHere", { name: overview.kept.name || t("unnamed") })}</Wrong>}
         {options ? <Options overview={overview} self={self} t={t} keep={keep} close={() => setOptions(false)} /> : <>
+        <div className="moved"><p>{t("moved")}</p><Button kind={overview.kept ? "primary" : "plain"} onClick={() => keep(api.goToCast())}>{t(overview.hasCast ? "openCast" : "getCast")}</Button></div>
         {overview.hasKey && <Switch label={t("share")} on={overview.on} onChange={(on) => keep(api.setOn(on))} />}
         {overview.problem && <div className="stuck"><Wrong>{t(overview.problem)}</Wrong>{overview.hasKey && <Button onClick={() => void api.retry()}>{t("retry")}</Button>}</div>}
         {!overview.hasKey && <><Hint>{t("what")}</Hint><NewKey t={t} keep={keep} first /></>}

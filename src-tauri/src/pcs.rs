@@ -8,6 +8,7 @@ use multi_desk_share::layout::Layout;
 use multi_desk_share::mesh::{Options, PORT};
 use multi_desk_share::node::{Setup, View};
 use multi_desk_share::secret::{self, hex, unhex};
+use multi_desk_share::steer::Steer;
 use multi_desk_share::wire::Id;
 use noah_kit::files;
 use serde::Serialize;
@@ -59,6 +60,14 @@ pub struct Pc {
     pub guest: bool,
 }
 
+/// Windows kept the mouse and keyboard of one PC from the program in front on another: on that PC if `there`, and
+/// otherwise those of that PC here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Kept {
+    there: bool,
+    name: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Shown {
@@ -67,6 +76,7 @@ pub struct Shown {
     starting: bool,
     pub problem: Option<Problem>,
     pub pcs: Vec<Pc>,
+    pub kept: Option<Kept>,
     addresses: Vec<String>,
     shares_text: bool,
 }
@@ -79,6 +89,7 @@ pub enum Order {
     ShareText(bool),
     Put(Id, (i8, i8)),
     Forget(Id),
+    ReadKept,
     /// Answers when nothing holds on to the mouse and keyboard any more.
     End(Sender<()>),
 }
@@ -129,6 +140,7 @@ impl Desk {
             starting: state.starting,
             problem: state.problem,
             pcs: state.view.as_ref().map(pcs).unwrap_or_default(),
+            kept: state.view.as_ref().and_then(kept),
             addresses: saved.addresses.clone(),
             shares_text: saved.shares_text,
         }
@@ -273,6 +285,11 @@ impl Desk {
                         steer.with(|steer| steer.forget(id));
                     }
                 }
+                Order::ReadKept => {
+                    if let Some(steer) = steer {
+                        steer.with(Steer::read_kept);
+                    }
+                }
                 Order::End(done) => {
                     drop(share);
                     let _ = done.send(());
@@ -354,6 +371,15 @@ fn pcs(view: &View) -> Vec<Pc> {
         guest: view.guest == Some(cell.id),
     });
     cells.collect()
+}
+
+fn kept(view: &View) -> Option<Kept> {
+    let kept = view.kept?;
+    let pc = view.layout.cells.iter().find(|cell| cell.id == kept.id)?;
+    Some(Kept {
+        there: kept.there,
+        name: pc.name.clone(),
+    })
 }
 
 /// Nothing that cannot be an address.
@@ -495,6 +521,7 @@ pub(crate) mod tests {
             }],
             there: Some(other),
             guest: None,
+            kept: None,
         };
         let pcs = pcs(&view);
         let of = |name: &str| pcs.iter().find(|pc| pc.name == name).unwrap();

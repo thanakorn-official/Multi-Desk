@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Multi-Desk: one mouse and keyboard for the PCs that have the same key.
 
+mod cast;
 mod pcs;
 mod settings;
 mod tray;
@@ -11,6 +12,7 @@ use noah_kit::{HIDDEN_ARG, autostart, card, files, window};
 use pcs::{Answer, Desk, Order, Problem, Shown};
 use serde::Serialize;
 use settings::{Language, Pcs, Settings};
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::menu::{Menu, MenuItem};
@@ -42,6 +44,7 @@ struct Overview {
     settings: Settings,
     start_with_windows: bool,
     version: String,
+    has_cast: bool,
 }
 
 #[tauri::command(async)]
@@ -55,6 +58,7 @@ fn overview(
         settings: lock(&state.settings).clone(),
         start_with_windows: autostart::is_on(PRODUCT),
         version: app.package_info().version.to_string(),
+        has_cast: cast::program(&app).is_some(),
     }
 }
 
@@ -66,6 +70,27 @@ fn set_on(desk: tauri::State<'_, Desk>, on: bool) -> Answer {
 #[tauri::command(async)]
 fn retry(desk: tauri::State<'_, Desk>) {
     desk.order(Order::Restart);
+}
+
+/// The user has read why the mouse came back.
+#[tauri::command(async)]
+fn read_kept(desk: tauri::State<'_, Desk>) {
+    desk.order(Order::ReadKept);
+}
+
+/// Cast does what this program does, and works in programs opened as administrator as well.
+#[tauri::command(async)]
+fn go_to_cast(app: AppHandle) {
+    let Some(program) = cast::program(&app) else {
+        return cast::download();
+    };
+    if autostart::is_on(CAST) {
+        let _ = autostart::set(PRODUCT, false);
+    }
+    if cast::open(&program) {
+        // It waits for the port, which only one of them can have.
+        quit(&app);
+    }
 }
 
 #[tauri::command(async)]
@@ -255,6 +280,8 @@ fn main() {
             overview,
             set_on,
             retry,
+            read_kept,
+            go_to_cast,
             make_key,
             use_key,
             read_key,
@@ -290,7 +317,14 @@ fn main() {
             together::follow(app, TRAY, "multidesk");
             let handle = app.clone();
             std::thread::spawn(move || {
+                let was_kept = Cell::new(false);
                 handle.state::<Desk>().work(&orders, || {
+                    // The mouse has just jumped, and only the window says why.
+                    let is_kept = handle.state::<Desk>().shown().kept.is_some();
+                    if is_kept && !was_kept.replace(is_kept) {
+                        show_window(&handle);
+                    }
+                    was_kept.set(is_kept);
                     show_in_tray(&handle);
                     let _ = handle.emit(CHANGED, ());
                 });

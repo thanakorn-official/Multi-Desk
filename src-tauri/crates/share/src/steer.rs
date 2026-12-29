@@ -73,6 +73,14 @@ impl Keys {
     }
 }
 
+/// Windows keeps the mouse and keyboard of one PC from the program in front on another: on `id` if `there`, and
+/// otherwise those of `id` here.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Kept {
+    pub there: bool,
+    pub id: Id,
+}
+
 pub struct Steer {
     pub me: Id,
     pub layout: Layout,
@@ -80,8 +88,12 @@ pub struct Steer {
     names: HashMap<Id, String>,
     /// The PC that the mouse and keyboard of this one act on, if it is another.
     there: Option<Id>,
+    /// Where the pointer left this one.
+    out: Option<Edge>,
     /// The PC whose mouse and keyboard act on this one.
     guest: Option<Id>,
+    /// The last time that this happened, until the user has read it.
+    kept: Option<Kept>,
     /// Pressed while they acted on this PC, so this one has to see them released.
     keys_here: Keys,
     buttons_here: u8,
@@ -106,7 +118,9 @@ impl Steer {
             shares_text,
             names: HashMap::from([(me, name)]),
             there: None,
+            out: None,
             guest: None,
+            kept: None,
             keys_here: Keys::default(),
             buttons_here: 0,
             keys_there: Keys::default(),
@@ -156,6 +170,7 @@ impl Steer {
             return false;
         };
         self.dismiss(to);
+        self.out = Some(edge);
         self.acts.push(Act::Hide);
         self.go(to, edge);
         true
@@ -242,6 +257,22 @@ impl Steer {
         (self.buttons_here, self.old_buttons) = (0, 0);
     }
 
+    /// The pointer moves on this PC while it is meant to be on another: a program in front that was opened as
+    /// administrator gets it, and nothing of it is seen here.
+    pub fn taken_here(&mut self) {
+        self.come_back(None);
+    }
+
+    pub fn kept(&self) -> Option<Kept> {
+        self.kept
+    }
+
+    /// The user has read it.
+    pub fn read_kept(&mut self) {
+        self.kept = None;
+        self.acts.push(Act::Changed);
+    }
+
     // ---- What the other PCs do ----
 
     pub fn joined(&mut self, id: Id, name: String) {
@@ -269,6 +300,31 @@ impl Steer {
     pub fn pushed_by_guest(&mut self, edge: Edge) {
         if let Some(guest) = self.guest {
             self.send(guest, Message::Over(edge));
+        }
+    }
+
+    /// The pointer does not follow the guest. It gets it back instead of being stuck here.
+    pub fn kept_from_guest(&mut self) {
+        if let Some(guest) = self.guest {
+            self.unheard();
+            self.send(guest, Message::Kept);
+            // For programs that do not know the other one.
+            self.send(guest, Message::Leave);
+            self.end_visit();
+        }
+    }
+
+    /// What the guest types or clicks does not arrive. Its keys must not go elsewhere in the middle of a word.
+    pub fn unheard(&mut self) {
+        if let Some(id) = self.guest {
+            self.say_kept(Kept { there: false, id });
+        }
+    }
+
+    fn say_kept(&mut self, kept: Kept) {
+        if self.kept != Some(kept) {
+            self.kept = Some(kept);
+            self.acts.push(Act::Changed);
         }
     }
 
@@ -309,6 +365,13 @@ impl Steer {
                 if is_guest {
                     self.end_visit();
                     self.share_text(from);
+                }
+            }
+            Message::Kept => {
+                if self.there == Some(from) {
+                    self.come_back(self.out);
+                    let (there, id) = (true, from);
+                    self.say_kept(Kept { there, id });
                 }
             }
             Message::Over(edge) => {
@@ -673,6 +736,40 @@ mod tests {
             assert_eq!(steer.there(), None);
             assert!(acts(&mut steer).contains(&Act::Show(None)));
         }
+    }
+
+    #[test]
+    fn a_pointer_that_windows_keeps_goes_back() {
+        let kept = |there, id| Some(Kept { there, id });
+        let mut steer = there();
+        steer.said(C, Message::Kept);
+        assert_eq!((acts(&mut steer), steer.kept()), (vec![], None));
+        steer.key(X, true);
+        steer.acts();
+        steer.said(B, Message::Kept);
+        let leave = Act::Send(B, Message::Leave);
+        let back = [leave.clone(), Act::Show(Some(RIGHT))];
+        assert_eq!(
+            (acts(&mut steer), steer.kept()),
+            (back.into(), kept(true, B))
+        );
+        steer.said(B, Message::Leave);
+        assert_eq!((acts(&mut steer), steer.there()), (vec![], None));
+        assert!(steer.key(X, false), "this PC never saw it pressed");
+        steer.read_kept();
+        assert_eq!(steer.kept(), None);
+
+        let mut steer = self::steer();
+        steer.unheard();
+        steer.kept_from_guest();
+        assert_eq!((acts(&mut steer), steer.kept()), (vec![], None));
+        steer.said(B, Message::Enter(LEFT));
+        steer.acts();
+        steer.unheard();
+        assert_eq!((steer.kept(), steer.guest()), (kept(false, B), Some(B)));
+        steer.kept_from_guest();
+        let ended = [Act::Send(B, Message::Kept), leave, Act::Farewell];
+        assert_eq!((acts(&mut steer), steer.guest()), (ended.into(), None));
     }
 
     #[test]
